@@ -1,0 +1,18 @@
+# 本地历史归档、测试废稿与真实扫描记录（含个人节点IP，严禁上传）
+history/
+reports/
+*.csv
+*.log
+
+# 本机私有维护路径映射与本地分发临时包
+LOCAL_MAINTENANCE.md
+share-package/
+
+# 本地编译二进制产物（源码由 native-app/build.ps1 一键生成，成品挂载于 GitHub Releases）
+*.exe
+*.pdb
+*.zip
+
+# 系统临时文件
+.DS_Store
+Thumbs.db
