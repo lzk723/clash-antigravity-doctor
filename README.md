@@ -36,9 +36,7 @@
 │   ├── AgDoctorAndScanner.cs         # 反重力五维同构实测、六步无感唤醒修复与三库扫描核心
 │   ├── app.ico                       # 应用图标
 │   └── build.ps1                     # 调用 Win10/11 系统自带编译器 1 秒生成单文件 .exe
-├── agent-deploy/                     # 支持直接丢给本地 AI 助手自动完成全套部署的指令包
-│   ├── 给AI执行的部署指令书.md
-│   └── 给朋友看的使用说明.md
+├── AI自动部署指令.md                  # 支持直接丢给本地 AI 助手自动完成编译与全套部署的 SOP 指令书
 └── LICENSE                           # MIT 开源许可
 ```
 
@@ -47,7 +45,7 @@
 ## 三、快速上手指南
 
 ### 方式 A：交给你的本地 AI 助手全自动部署（最省心）
-克隆或下载本仓库后，打开你电脑上的 AI 助手（Antigravity / Cursor / Claude Code / Codex），把 [`agent-deploy/给AI执行的部署指令书.md`](agent-deploy/给AI执行的部署指令书.md) 发给它：
+克隆或下载本仓库后，打开你电脑上的 AI 助手（Antigravity / Cursor / Claude Code / Codex），把根目录的 [`AI自动部署指令.md`](AI自动部署指令.md) 发给它：
 > 「请阅读这份部署指令书，按步骤帮我编译并部署好本仓库的 Clash 全局脚本与桌面体检软件。」
 
 ### 方式 B：手动三步部署（约 2 分钟）
