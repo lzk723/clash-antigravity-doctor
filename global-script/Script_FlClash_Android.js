@@ -37,6 +37,14 @@ function main(config, profileName) {
     /剩余|到期|官网|套餐|流量|群|通知|公告|防走失|客服|网址|订阅|重置|失联|备用网址|使用说明/i.test(String(n || ''));
   const isHkMoNode = (n) =>
     /香港|\bHK\b|HKT|HKG|Hong\s*Kong|澳门|\bMO\b|Macau/i.test(String(n || ''));
+  const isJpNode = (n) => /日本|\bJP\b|Japan|Tokyo|Osaka|东京|大阪/i.test(String(n || ''));
+  const orderNonHkFirst = (arr) => {
+    const nonHk = arr.filter((n) => !isHkMoNode(n));
+    const hk = arr.filter((n) => isHkMoNode(n));
+    const jpFirst = nonHk.filter((n) => isJpNode(n));
+    const restNonHk = nonHk.filter((n) => !isJpNode(n));
+    return [...jpFirst, ...restNonHk, ...hk];
+  };
   const isRealProxy = (n) => proxyNames.has(String(n || '').trim());
   const isAutoGroupObj = (g) =>
     !!g && (g.type === 'url-test' || g.type === 'fallback' || g.type === 'load-balance');
@@ -95,9 +103,7 @@ function main(config, profileName) {
   let mainGroup = selectCandidates[0] || null;
   if (!mainGroup) {
     const cleanAll = [...proxyNames].filter((n) => !isInfoNode(n));
-    const nonHk = cleanAll.filter((n) => !isHkMoNode(n));
-    const hk = cleanAll.filter((n) => isHkMoNode(n));
-    const ordered = [...nonHk, ...hk];
+    const ordered = orderNonHkFirst(cleanAll);
     mainGroup = {
       name: '节点选择',
       type: 'select',
@@ -128,9 +134,7 @@ function main(config, profileName) {
         }
       }
     }
-    const nonHk = concrete.filter((n) => !isHkMoNode(n));
-    const hk = concrete.filter((n) => isHkMoNode(n));
-    const ordered = [...nonHk, ...hk];
+    const ordered = orderNonHkFirst(concrete);
     if (ordered.length > 0) {
       mainGroup.proxies = ordered;
     } else if (!(Array.isArray(mainGroup.use) && mainGroup.use.length > 0)) {
@@ -250,6 +254,7 @@ function main(config, profileName) {
     'PROCESS-NAME,com.google.android.apps.bard,' + mainGroup.name,
     'DOMAIN-SUFFIX,googleapis.com,' + mainGroup.name,
     'DOMAIN-SUFFIX,chatgpt.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,openai.com,' + mainGroup.name,
     'DOMAIN-SUFFIX,oaistatic.com,' + mainGroup.name,
     'DOMAIN-SUFFIX,oaiusercontent.com,' + mainGroup.name,
     'DOMAIN-SUFFIX,claude.ai,' + mainGroup.name,

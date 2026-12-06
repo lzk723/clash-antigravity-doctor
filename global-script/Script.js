@@ -46,6 +46,14 @@ function main(config, profileName) {
     /剩余|到期|官网|套餐|流量|群|通知|公告|防走失|客服|网址|订阅|重置|失联|备用网址|使用说明/i.test(String(n || ''));
   const isHkMoNode = (n) =>
     /香港|\bHK\b|HKT|HKG|Hong\s*Kong|澳门|\bMO\b|Macau/i.test(String(n || ''));
+  const isJpNode = (n) => /日本|\bJP\b|Japan|Tokyo|Osaka|东京|大阪/i.test(String(n || ''));
+  const orderNonHkFirst = (arr) => {
+    const nonHk = arr.filter((n) => !isHkMoNode(n));
+    const hk = arr.filter((n) => isHkMoNode(n));
+    const jpFirst = nonHk.filter((n) => isJpNode(n));
+    const restNonHk = nonHk.filter((n) => !isJpNode(n));
+    return [...jpFirst, ...restNonHk, ...hk];
+  };
   const isRealProxy = (n) => proxyNames.has(String(n || '').trim());
   const isAutoGroupObj = (g) =>
     !!g && (g.type === 'url-test' || g.type === 'fallback' || g.type === 'load-balance');
@@ -107,9 +115,7 @@ function main(config, profileName) {
   let mainGroup = selectCandidates[0] || null;
   if (!mainGroup) {
     const cleanAll = [...proxyNames].filter((n) => !isInfoNode(n));
-    const nonHk = cleanAll.filter((n) => !isHkMoNode(n));
-    const hk = cleanAll.filter((n) => isHkMoNode(n));
-    const ordered = [...nonHk, ...hk];
+    const ordered = orderNonHkFirst(cleanAll);
     mainGroup = {
       name: '节点选择',
       type: 'select',
@@ -140,9 +146,7 @@ function main(config, profileName) {
         }
       }
     }
-    const nonHk = concrete.filter((n) => !isHkMoNode(n));
-    const hk = concrete.filter((n) => isHkMoNode(n));
-    const ordered = [...nonHk, ...hk];
+    const ordered = orderNonHkFirst(concrete);
     if (ordered.length > 0) {
       mainGroup.proxies = ordered;
     } else if (!(Array.isArray(mainGroup.use) && mainGroup.use.length > 0)) {
@@ -297,15 +301,24 @@ function main(config, profileName) {
     'IP-CIDR6,::1/128,DIRECT,no-resolve',
     'GEOIP,lan,DIRECT,no-resolve',
 
-    // 第二层：反重力核心进程与全部后端域名统一跟随主开关组（含 aicode / cloudcode 等全部 gRPC 端点）
+    // 第二层：反重力与桌面 AI 客户端进程及全部核心域名统一跟随主开关组（防漏配规则集或分流跑偏）
     'PROCESS-NAME,Antigravity.exe,' + mainGroup.name,
     'PROCESS-NAME,language_server.exe,' + mainGroup.name,
+    'PROCESS-NAME,language_server_windows_x64.exe,' + mainGroup.name,
     'PROCESS-NAME,agy.exe,' + mainGroup.name,
+    'PROCESS-NAME,ChatGPT.exe,' + mainGroup.name,
+    'PROCESS-NAME,codex.exe,' + mainGroup.name,
     'DOMAIN-SUFFIX,antigravity.google,' + mainGroup.name,
     'DOMAIN,aicode.googleapis.com,' + mainGroup.name,
     'DOMAIN,daily-cloudcode-pa.googleapis.com,' + mainGroup.name,
     'DOMAIN,cloudcode-pa.googleapis.com,' + mainGroup.name,
     'DOMAIN-SUFFIX,googleapis.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,chatgpt.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,openai.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,oaistatic.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,oaiusercontent.com,' + mainGroup.name,
+    'DOMAIN-SUFFIX,claude.ai,' + mainGroup.name,
+    'DOMAIN-SUFFIX,anthropic.com,' + mainGroup.name,
 
     // 第三层：境外加密 DoH 解析器与常见查 IP / 纯净度检测网站强制走主开关组（根治 DNS 泄漏）
     'IP-CIDR,1.1.1.1/32,' + mainGroup.name + ',no-resolve',

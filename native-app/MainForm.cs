@@ -97,15 +97,23 @@ namespace ClashAgDoctor
         private Button _btnReload;
 
         private Label _lblAgTime;
+        private CheckBox _chkJpOnly;
         private Button _btnAgTest;
         private Button _btnAgFix;
         private CardPanel _pnlAgBanner;
         private Label _lblAgBanner;
         private Label _lblAgActions;
         private TableLayoutPanel _tblAgChecks;
-        private Panel[] _agCheckDots = new Panel[5];
-        private Label[] _agCheckTitles = new Label[5];
-        private Label[] _agCheckDetails = new Label[5];
+        private Panel[] _agCheckDots = new Panel[6];
+        private Label[] _agCheckTitles = new Label[6];
+        private Label[] _agCheckDetails = new Label[6];
+        private CardPanel _pnlLsMonitor;
+        private Panel _dotLsStatus;
+        private Label _lblLsSummary;
+        private Label _lblLsDetail;
+        private Button _btnLsCheck;
+        private Button _btnLsReset;
+        private bool _isLsBusy = false;
 
         private Button _btnScanAll;
         private Button _btnScanJp;
@@ -383,7 +391,7 @@ namespace ClashAgDoctor
             agLayout.Dock = DockStyle.Fill;
             agLayout.AutoSize = true;
             agLayout.ColumnCount = 1;
-            agLayout.RowCount = 4;
+            agLayout.RowCount = 5;
             agLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             TableLayoutPanel agHead = new TableLayoutPanel();
@@ -399,14 +407,14 @@ namespace ClashAgDoctor
             agTitleBox.AutoSize = true;
 
             FlowLayoutPanel agTitleLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            Label lblAgTitle = new Label { Text = "反重力 (Antigravity) 当前真实网络实测与秒级唤醒", Font = _fontSection, AutoSize = true, Margin = new Padding(0, 0, S(10), 0) };
+            Label lblAgTitle = new Label { Text = "反重力 (Antigravity) & ChatGPT 当前真实网络实测与秒级唤醒", Font = _fontSection, AutoSize = true, Margin = new Padding(0, 0, S(10), 0) };
             _lblAgTime = new Label { Text = "正在准备首次自动实测…", Font = _fontSmall, ForeColor = Color.FromArgb(107, 114, 128), AutoSize = true, Margin = new Padding(0, S(3), 0, 0) };
             agTitleLine.Controls.Add(lblAgTitle);
             agTitleLine.Controls.Add(_lblAgTime);
 
             Label lblAgDesc = new Label
             {
-                Text = "1:1 复刻反重力双层真实网络栈（本机原生 DNS + TUN 裸连模型接口 + 7897 代理隧道 + Google 官方地区判定），每次点击当场实时直测",
+                Text = "1:1 复刻真实网络栈（系统原生 DNS + TUN 裸连反重力与 ChatGPT 核心接口 + 7897 代理隧道 + Google 地区库），默认仅在日本节点内优选",
                 Font = _fontSmall,
                 ForeColor = Color.FromArgb(107, 114, 128),
                 AutoSize = true,
@@ -416,11 +424,21 @@ namespace ClashAgDoctor
             agTitleBox.Controls.Add(lblAgDesc);
 
             FlowLayoutPanel agBtns = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            _chkJpOnly = new CheckBox
+            {
+                Text = "优选仅限日本节点",
+                Checked = true,
+                AutoSize = true,
+                Font = _fontSmall,
+                ForeColor = Color.FromArgb(51, 65, 85),
+                Margin = new Padding(0, S(7), S(10), 0)
+            };
             _btnAgTest = CreateStyledButton("实测当前反重力连通性", "primary");
             _btnAgFix = CreateStyledButton("一键调整至可用状态", "success");
             _btnAgFix.Margin = new Padding(0);
             _btnAgTest.Click += async delegate { await RunAgTestAsync(false); };
             _btnAgFix.Click += async delegate { await RunAgFixAsync(); };
+            agBtns.Controls.Add(_chkJpOnly);
             agBtns.Controls.Add(_btnAgTest);
             agBtns.Controls.Add(_btnAgFix);
 
@@ -467,7 +485,7 @@ namespace ClashAgDoctor
             _tblAgChecks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
             _tblAgChecks.Visible = false;
 
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
                 CardPanel tile = new CardPanel();
                 tile.Dock = DockStyle.Fill;
@@ -522,10 +540,85 @@ namespace ClashAgDoctor
                 _tblAgChecks.Controls.Add(tile, i % 3, i / 3);
             }
 
+            // language_server 实时连接监控与一键更新条（切节点防旧连接残留）
+            _pnlLsMonitor = new CardPanel();
+            _pnlLsMonitor.Dock = DockStyle.Fill;
+            _pnlLsMonitor.AutoSize = true;
+            _pnlLsMonitor.BackColor = Color.FromArgb(248, 250, 252);
+            _pnlLsMonitor.BorderColor = Color.FromArgb(226, 232, 240);
+            _pnlLsMonitor.Padding = new Padding(S(10), S(8), S(10), S(8));
+            _pnlLsMonitor.Margin = new Padding(0, S(6), 0, 0);
+
+            TableLayoutPanel lsLayout = new TableLayoutPanel();
+            lsLayout.Dock = DockStyle.Fill;
+            lsLayout.AutoSize = true;
+            lsLayout.ColumnCount = 3;
+            lsLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            lsLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            lsLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _dotLsStatus = new Panel
+            {
+                Size = new Size(S(10), S(10)),
+                BackColor = Color.FromArgb(156, 163, 175),
+                Margin = new Padding(S(2), S(6), S(8), 0)
+            };
+            _dotLsStatus.Paint += delegate(object sender, PaintEventArgs pe)
+            {
+                Panel p = (Panel)sender;
+                pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush br = new SolidBrush(p.BackColor))
+                {
+                    pe.Graphics.Clear(_pnlLsMonitor.BackColor);
+                    pe.Graphics.FillEllipse(br, 0, 0, p.Width - 1, p.Height - 1);
+                }
+            };
+
+            FlowLayoutPanel lsTxt = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            _lblLsSummary = new Label
+            {
+                Text = "language_server 实时连接：正在检查当前连接绑定节点…",
+                Font = _fontBold,
+                ForeColor = Color.FromArgb(30, 41, 59),
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            _lblLsDetail = new Label
+            {
+                Text = "切订阅或换节点后若提示模型错误，可在此直接查看是否残留旧节点长连接并一键重置",
+                Font = _fontSmall,
+                ForeColor = Color.FromArgb(100, 116, 139),
+                AutoSize = true,
+                Margin = new Padding(0, S(2), 0, 0)
+            };
+            lsTxt.Controls.Add(_lblLsSummary);
+            lsTxt.Controls.Add(_lblLsDetail);
+
+            FlowLayoutPanel lsBtns = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(S(8), S(2), 0, 0) };
+            _btnLsCheck = CreateStyledButton("检查连接", "default");
+            _btnLsReset = CreateStyledButton("更新 language_server 连接", "primary");
+            _btnLsReset.Margin = new Padding(0);
+            _btnLsCheck.Click += async delegate { await RefreshLanguageServerAsync(false); };
+            _btnLsReset.Click += async delegate { await RunResetLanguageServerAsync(); };
+            lsBtns.Controls.Add(_btnLsCheck);
+            lsBtns.Controls.Add(_btnLsReset);
+
+            lsLayout.Controls.Add(_dotLsStatus, 0, 0);
+            lsLayout.Controls.Add(lsTxt, 1, 0);
+            lsLayout.Controls.Add(lsBtns, 2, 0);
+            _pnlLsMonitor.Controls.Add(lsLayout);
+
             agLayout.Controls.Add(agHead, 0, 0);
             agLayout.Controls.Add(_pnlAgBanner, 0, 1);
             agLayout.Controls.Add(_lblAgActions, 0, 2);
             agLayout.Controls.Add(_tblAgChecks, 0, 3);
+            agLayout.Controls.Add(_pnlLsMonitor, 0, 4);
             agCard.Controls.Add(agLayout);
             root.Controls.Add(agCard, 0, 2);
 
@@ -872,6 +965,7 @@ namespace ClashAgDoctor
                     }
                 }
                 _lastStateKey = stateKey;
+                await RefreshLanguageServerAsync(true);
             }
             catch (Exception ex)
             {
@@ -940,7 +1034,7 @@ namespace ClashAgDoctor
             if (rep.Checks != null && rep.Checks.Count > 0)
             {
                 _tblAgChecks.Visible = true;
-                for (int i = 0; i < 5 && i < rep.Checks.Count; i++)
+                for (int i = 0; i < 6 && i < rep.Checks.Count; i++)
                 {
                     AgCheckItem item = rep.Checks[i];
                     _agCheckTitles[i].Text = item.Name;
@@ -999,7 +1093,8 @@ namespace ClashAgDoctor
 
             try
             {
-                AgFixResult fix = await AgDoctorAndScanner.FixAntigravityLiveAsync(false);
+                bool jpOnly = _chkJpOnly != null && _chkJpOnly.Checked;
+                AgFixResult fix = await AgDoctorAndScanner.FixAntigravityLiveAsync(false, jpOnly);
                 if (fix.Report != null)
                 {
                     RenderAgReport(fix.Report, fix.Actions);
@@ -1016,6 +1111,85 @@ namespace ClashAgDoctor
                 _btnAgTest.Enabled = true;
                 _btnAgFix.Enabled = true;
                 _isAgBusy = false;
+            }
+        }
+
+        private void RenderLanguageServerStatus(LanguageServerStatus st, string overrideDetail)
+        {
+            if (st == null || _pnlLsMonitor == null) return;
+            if (st.Level == "bad")
+            {
+                _pnlLsMonitor.BackColor = Color.FromArgb(254, 242, 242);
+                _pnlLsMonitor.BorderColor = Color.FromArgb(254, 202, 202);
+                _dotLsStatus.BackColor = Color.FromArgb(220, 38, 38);
+                _lblLsSummary.ForeColor = Color.FromArgb(185, 28, 28);
+                _lblLsSummary.Text = "⚠ " + st.Summary;
+            }
+            else
+            {
+                _pnlLsMonitor.BackColor = Color.FromArgb(240, 253, 244);
+                _pnlLsMonitor.BorderColor = Color.FromArgb(187, 247, 208);
+                _dotLsStatus.BackColor = Color.FromArgb(22, 163, 74);
+                _lblLsSummary.ForeColor = Color.FromArgb(22, 101, 52);
+                _lblLsSummary.Text = "● " + st.Summary;
+            }
+            _lblLsDetail.Text = string.IsNullOrEmpty(overrideDetail) ? st.DetailLine : overrideDetail;
+            _pnlLsMonitor.Invalidate();
+            _dotLsStatus.Invalidate();
+        }
+
+        private async Task RefreshLanguageServerAsync(bool silent)
+        {
+            if (_isLsBusy) return;
+            _isLsBusy = true;
+            if (!silent && _btnLsCheck != null) _btnLsCheck.Enabled = false;
+            try
+            {
+                LanguageServerStatus st = await AgDoctorAndScanner.InspectLanguageServerAsync();
+                RenderLanguageServerStatus(st, null);
+            }
+            catch (Exception ex)
+            {
+                if (!silent)
+                {
+                    MessageBox.Show(this, "检查 language_server 连接异常: " + ex.Message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                if (!silent && _btnLsCheck != null) _btnLsCheck.Enabled = true;
+                _isLsBusy = false;
+            }
+        }
+
+        private async Task RunResetLanguageServerAsync()
+        {
+            if (_isLsBusy) return;
+            _isLsBusy = true;
+            _btnLsCheck.Enabled = false;
+            _btnLsReset.Enabled = false;
+            string oldTxt = _btnLsReset.Text;
+            _btnLsReset.Text = "正在重置连接…";
+
+            try
+            {
+                Tuple<int, bool, LanguageServerStatus> r = await AgDoctorAndScanner.ResetLanguageServerConnectionsAsync();
+                string note = string.Format("已完成更新：断开 {0} 条 language_server/Google AI 旧长连接{1}  |  {2}",
+                    r.Item1,
+                    r.Item2 ? " + 已刷新系统 DNS" : "",
+                    r.Item3 != null ? r.Item3.DetailLine : "");
+                RenderLanguageServerStatus(r.Item3, note);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "重置 language_server 连接出错: " + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _btnLsReset.Text = oldTxt;
+                _btnLsCheck.Enabled = true;
+                _btnLsReset.Enabled = true;
+                _isLsBusy = false;
             }
         }
 
