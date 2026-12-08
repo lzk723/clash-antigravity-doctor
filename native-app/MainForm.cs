@@ -407,14 +407,14 @@ namespace ClashAgDoctor
             agTitleBox.AutoSize = true;
 
             FlowLayoutPanel agTitleLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            Label lblAgTitle = new Label { Text = "反重力 (Antigravity) & ChatGPT 当前真实网络实测与秒级唤醒", Font = _fontSection, AutoSize = true, Margin = new Padding(0, 0, S(10), 0) };
+            Label lblAgTitle = new Label { Text = "反重力 (Antigravity) 与 ChatGPT 连通性探测", Font = _fontSection, AutoSize = true, Margin = new Padding(0, 0, S(10), 0) };
             _lblAgTime = new Label { Text = "正在准备首次自动实测…", Font = _fontSmall, ForeColor = Color.FromArgb(107, 114, 128), AutoSize = true, Margin = new Padding(0, S(3), 0, 0) };
             agTitleLine.Controls.Add(lblAgTitle);
             agTitleLine.Controls.Add(_lblAgTime);
 
             Label lblAgDesc = new Label
             {
-                Text = "1:1 复刻真实网络栈（系统原生 DNS + TUN 裸连反重力与 ChatGPT 核心接口 + 7897 代理隧道 + Google 地区库），默认仅在日本节点内优选",
+                Text = "探测无需登录。要验证模型对话，请在反重力客户端实际发送一条消息。",
                 Font = _fontSmall,
                 ForeColor = Color.FromArgb(107, 114, 128),
                 AutoSize = true,
@@ -434,7 +434,7 @@ namespace ClashAgDoctor
                 Margin = new Padding(0, S(7), S(10), 0)
             };
             _btnAgTest = CreateStyledButton("实测当前反重力连通性", "primary");
-            _btnAgFix = CreateStyledButton("一键调整至可用状态", "success");
+            _btnAgFix = CreateStyledButton("一键修复 / 优选节点", "success");
             _btnAgFix.Margin = new Padding(0);
             _btnAgTest.Click += async delegate { await RunAgTestAsync(false); };
             _btnAgFix.Click += async delegate { await RunAgFixAsync(); };

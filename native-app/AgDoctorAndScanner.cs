@@ -121,8 +121,16 @@ namespace ClashAgDoctor
             return Regex.IsMatch(name, @"日本|\bJP\b|Japan|Tokyo|Osaka|东京|大阪", RegexOptions.IgnoreCase);
         }
 
-        private static bool IsCloudCodeHealthy(int code, string body)
+        private static bool IsRegionDenied(int code, string body)
         {
+            if (code < 400 || code >= 500 || string.IsNullOrWhiteSpace(body)) return false;
+            const string pattern = @"(?:location|country|region)\s+(?:is\s+)?(?:not\s+supported|unsupported|not\s+allowed)|not\s+available\s+in\s+(?:your|this)\s+(?:location|country|region)|(?:unsupported|blocked)[_\s-]+(?:location|country|region)|(?:location|country|region)[_\s-]+not[_\s-]+supported";
+            return Regex.IsMatch(body, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        private static bool IsCloudCodeReachable(int code, string body)
+        {
+            if (IsRegionDenied(code, body)) return false;
             if (code == 401 || code == 200 || code == 400) return true;
             if (code == 403 && !Regex.IsMatch(body ?? "", @"location|country|region", RegexOptions.IgnoreCase)) return true;
             return false;
@@ -253,7 +261,7 @@ namespace ClashAgDoctor
             Func<string, bool> isFakeIp = ip => ip != null && (ip.StartsWith("198.18.") || ip.StartsWith("198.19."));
             bool dnsOk = dns1.Item1 && dns2.Item1 && (!expectFakeIp || (isFakeIp(dns1.Item2) && isFakeIp(dns2.Item2)));
 
-            // 2. 并发真实链路实测（绝不走旁路探针，100% 复刻反重力与 ChatGPT 当前实时网络）
+            // 2. 使用无账号凭据的请求探测系统链路和本地代理端口。
             string ccJson = "{\"metadata\":{\"pluginType\":\"GEMINI\"}}";
             Task<HttpProbeResult> ccTunTask = MihomoClient.RawDirectRequestAsync(
                 "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "POST", ccJson, 7500, true);
@@ -290,22 +298,33 @@ namespace ClashAgDoctor
             string exitIp = MihomoClient.GetStr(sbJson, "ip");
             if (string.IsNullOrEmpty(exitIp)) exitIp = googleIp;
 
-            bool ccTunOk = IsCloudCodeHealthy(ccTun.Code, ccTun.Body);
-            bool aiTunOk = aiTun.Code > 0 && aiTun.Code < 500;
+            bool ccTunDenied = IsRegionDenied(ccTun.Code, ccTun.Body);
+            bool aiTunDenied = IsRegionDenied(aiTun.Code, aiTun.Body);
+            bool ccSysDenied = IsRegionDenied(ccSys.Code, ccSys.Body);
+            bool ccTunOk = IsCloudCodeReachable(ccTun.Code, ccTun.Body);
+            bool aiTunOk = aiTun.Code > 0 && aiTun.Code < 500 && !aiTunDenied;
             bool tunInboundOk = string.IsNullOrEmpty(ccTun.KernelInboundType) ||
                                 ccTun.KernelInboundType.IndexOf("tun", StringComparison.OrdinalIgnoreCase) >= 0;
             bool tunEngineOk = ccTunOk && aiTunOk && tunEnabled && mode != "direct";
-            bool sysProxyOk = IsCloudCodeHealthy(ccSys.Code, ccSys.Body) && mode != "direct";
+            bool sysProxyOk = IsCloudCodeReachable(ccSys.Code, ccSys.Body) && mode != "direct";
             bool openAiApiOk = IsOpenAiHealthy(gptTun.Code, gptTun.Body);
             bool openAiCdnOk = oaiCdn.Code > 0 && oaiCdn.Code < 500;
             bool openAiOk = openAiApiOk && openAiCdnOk && tunEnabled && mode != "direct";
 
             bool googleBlocked = !string.IsNullOrEmpty(googleCountry) && BlockedRegions.Contains(googleCountry);
             bool ipsbBlocked = !string.IsNullOrEmpty(ipsbCountry) && BlockedRegions.Contains(ipsbCountry);
-            bool regionHardFail = googleBlocked || (string.IsNullOrEmpty(googleCountry) && ipsbBlocked) ||
-                                  (string.IsNullOrEmpty(googleCountry) && string.IsNullOrEmpty(ipsbCountry));
-            bool regionSplitWarn = !regionHardFail && ipsbBlocked;
+            bool regionMissing = string.IsNullOrEmpty(googleCountry) && string.IsNullOrEmpty(ipsbCountry);
+            bool regionWarning = googleBlocked || ipsbBlocked || regionMissing;
 
+            string tunDenial = ccTunDenied ? "Cloud Code HTTP " + ccTun.Code :
+                               aiTunDenied ? "AI Code HTTP " + aiTun.Code : "";
+            string proxyDenial = ccSysDenied ? "Cloud Code HTTP " + ccSys.Code : "";
+            if (tunDenial.Length > 0 || proxyDenial.Length > 0)
+            {
+                rep.Reasons.Add("Google API 返回地区不受支持（" +
+                    string.Join(" / ", new[] { tunDenial.Length > 0 ? "系统链路 " + tunDenial : "",
+                        proxyDenial.Length > 0 ? "代理端口 " + proxyDenial : "" }.Where(s => s.Length > 0).ToArray()) + "）");
+            }
             if (mode == "direct") rep.Reasons.Add("Clash 当前处于「直连 (Direct)」模式，代理未介入");
             if (!tunEnabled) rep.Reasons.Add("TUN 虚拟网卡未开启，反重力与桌面 AI 客户端无法走虚拟网卡隧道");
             if (!dnsOk)
@@ -314,13 +333,13 @@ namespace ClashAgDoctor
                     ? ("系统 DNS 解析失败 (" + dns1.Item2 + ")")
                     : ("系统 DNS 未命中 Fake-IP (" + dns1.Item2 + ")，残留了旧缓存或污染记录"));
             }
-            if (!ccTunOk || !aiTunOk)
+            if ((!ccTunOk || !aiTunOk) && tunDenial.Length == 0)
             {
                 rep.Reasons.Add(string.Format("反重力底层模型通道连接失败 (cloudcode: {0}, aicode: {1})",
                     ccTun.Code > 0 ? ccTun.Code.ToString() : ccTun.Error,
                     aiTun.Code > 0 ? aiTun.Code.ToString() : aiTun.Error));
             }
-            if (!sysProxyOk)
+            if (!sysProxyOk && proxyDenial.Length == 0)
             {
                 rep.Reasons.Add(string.Format("系统代理端口 (127.0.0.1:{0}) 隧道不通 ({1})",
                     mixedPort, ccSys.Code > 0 ? ccSys.Code.ToString() : ccSys.Error));
@@ -333,15 +352,15 @@ namespace ClashAgDoctor
                 rep.Reasons.Add(string.Format("当前节点「{0}」无法接通 ChatGPT/OpenAI 客户端 ({1})",
                     string.IsNullOrEmpty(activeNode) ? "-" : activeNode, oaiErr));
             }
-            if (googleBlocked) rep.Reasons.Add("Google 官方将当前出口判定为不支持地区「" + googleCountry + "」（必触发 403 锁区）");
-            else if (string.IsNullOrEmpty(googleCountry) && ipsbBlocked) rep.Reasons.Add("当前出口位于不支持地区「" + ipsbCountry + "」");
+            if (googleBlocked) rep.Reasons.Add("YouTube 出口查询命中地区风险标记「" + googleCountry + "」");
+            else if (string.IsNullOrEmpty(googleCountry) && ipsbBlocked) rep.Reasons.Add("ip.sb 出口查询命中地区风险标记「" + ipsbCountry + "」");
             else if (string.IsNullOrEmpty(googleCountry) && string.IsNullOrEmpty(ipsbCountry)) rep.Reasons.Add("无法获取境外出口地区判定");
 
-            bool agHardOk = mode != "direct" && tunEnabled && dnsOk && tunEngineOk && sysProxyOk && !regionHardFail;
+            bool agHardOk = mode != "direct" && tunEnabled && dnsOk && tunEngineOk && sysProxyOk && !googleBlocked;
             rep.AntigravityOk = agHardOk;
             rep.OpenAiOk = openAiOk;
             rep.Ok = agHardOk;
-            rep.Level = !agHardOk ? "bad" : ((!openAiOk || regionSplitWarn) ? "warn" : "ok");
+            rep.Level = !agHardOk ? "bad" : ((!openAiOk || regionWarning) ? "warn" : "ok");
             rep.Mode = mode;
             rep.TunEnabled = tunEnabled;
             rep.MainGroup = mainGroup;
@@ -350,33 +369,16 @@ namespace ClashAgDoctor
             rep.GoogleCountry = googleCountry;
             rep.IpsbCountry = ipsbCountry;
 
-            string regionTag = !string.IsNullOrEmpty(googleCountry) ? ("Google 判定 " + googleCountry) : ("出口地区 " + ipsbCountry);
-            if (rep.Level == "ok")
+            if (agHardOk)
             {
-                rep.Summary = string.Format("实测通过！当前主节点「{0}」({1} · {2}) 双端畅通，反重力与 ChatGPT 客户端均可顺畅使用",
-                    activeNode, exitIp, regionTag);
-            }
-            else if (rep.Level == "warn")
-            {
-                if (!openAiOk && !regionSplitWarn)
-                {
-                    rep.Summary = string.Format("反重力畅通！当前主节点「{0}」({1} · {2}) 可正常使用反重力，但该节点远端无法接通 ChatGPT/OpenAI",
-                        activeNode, exitIp, regionTag);
-                }
-                else if (!openAiOk && regionSplitWarn)
-                {
-                    rep.Summary = string.Format("反重力可连，但当前节点「{0}」({1}) 无法接通 ChatGPT 且 ip.sb 标为 {2}（Google 识为 {3}）",
-                        activeNode, exitIp, ipsbCountry, googleCountry);
-                }
-                else
-                {
-                    rep.Summary = string.Format("反重力与 ChatGPT 可连，但出口 ({0}) 在 ip.sb 被标为 {1}（Google 当前识为 {2}），建议点右侧一键优选纯净节点",
-                        exitIp, ipsbCountry, googleCountry);
-                }
+                rep.Summary = string.Format("「{0}」反重力接口可达，账号内模型对话待验证。", activeNode);
+                if (!openAiOk) rep.Summary += "ChatGPT 连通性探测未通过。";
+                if (regionMissing) rep.Summary += "未查到出口地区。";
+                else if (regionWarning) rep.Summary += "出口地区查询有风险提示。";
             }
             else
             {
-                rep.Summary = "实测未通过：" + (rep.Reasons.Count > 0 ? rep.Reasons[0] : "当前网络无法连接反重力") + "（点右侧「一键调整至可用状态」自动修复）";
+                rep.Summary = "探测未通过：" + (rep.Reasons.Count > 0 ? rep.Reasons[0] : "当前网络探测异常，请查看下方结果");
             }
 
             string chainDesc;
@@ -407,36 +409,36 @@ namespace ClashAgDoctor
             });
             rep.Checks.Add(new AgCheckItem
             {
-                Name = "3. 模型引擎直通 (同 language_server)",
+                Name = "3. 反重力接口（系统链路）",
                 Ok = tunEngineOk && tunInboundOk,
-                Detail = (ccTunOk && aiTunOk)
-                    ? string.Format("畅通 ({0} · 控制面 {1}ms / 推理面 {2}ms)", chainDesc, ccTun.ElapsedMs, aiTun.ElapsedMs)
+                Detail = tunDenial.Length > 0 ? "地区不受支持（" + tunDenial + "）" : (ccTunOk && aiTunOk)
+                    ? string.Format("接口响应 ({0} · Cloud Code HTTP {1} / AI Code HTTP {2})", chainDesc, ccTun.Code, aiTun.Code)
                     : string.Format("失败 (cloudcode: {0} / aicode: {1})", ccTun.Code > 0 ? ccTun.Code.ToString() : ccTun.Error, aiTun.Code > 0 ? aiTun.Code.ToString() : aiTun.Error)
             });
             rep.Checks.Add(new AgCheckItem
             {
-                Name = "4. 界面代理隧道 (同 Antigravity 窗口)",
+                Name = "4. 反重力接口（本地代理端口）",
                 Ok = sysProxyOk,
-                Detail = sysProxyOk
-                    ? string.Format("畅通 (127.0.0.1:{0} CONNECT → HTTP {1} · {2}ms)", mixedPort, ccSys.Code, ccSys.ElapsedMs)
+                Detail = proxyDenial.Length > 0 ? "地区不受支持（" + proxyDenial + "）" : sysProxyOk
+                    ? string.Format("接口响应 (127.0.0.1:{0} CONNECT → HTTP {1} · {2}ms)", mixedPort, ccSys.Code, ccSys.ElapsedMs)
                     : string.Format("失败 (127.0.0.1:{0} → {1})", mixedPort, ccSys.Code > 0 ? ccSys.Code.ToString() : ccSys.Error)
             });
             rep.Checks.Add(new AgCheckItem
             {
-                Name = "5. Google 官方地区防锁区判定",
-                Ok = !regionHardFail && !regionSplitWarn,
-                Warn = regionSplitWarn,
+                Name = "5. 出口地区查询（供参考）",
+                Ok = !googleBlocked && !regionWarning,
+                Warn = !googleBlocked && regionWarning,
                 Detail = !string.IsNullOrEmpty(exitIp)
-                    ? string.Format("出口 {0} · Google 判定: {1} · ip.sb: {2} {3}",
+                    ? string.Format("出口 {0} · YouTube: {1} · ip.sb: {2} {3}",
                         exitIp,
                         string.IsNullOrEmpty(googleCountry) ? "?" : googleCountry,
                         string.IsNullOrEmpty(ipsbCountry) ? "?" : ipsbCountry,
-                        googleBlocked ? "[锁区拦截]" : (regionSplitWarn ? "[库间有分歧]" : "[地区受支持]"))
+                        googleBlocked ? "[YouTube 判禁区/易锁区]" : (ipsbBlocked ? "[命中地区风险标记]" : ""))
                     : "无法获取境外出口 IP"
             });
             rep.Checks.Add(new AgCheckItem
             {
-                Name = "6. ChatGPT / OpenAI 客户端",
+                Name = "6. ChatGPT / OpenAI 接口探测",
                 Ok = openAiOk,
                 Detail = openAiOk
                     ? string.Format("畅通 (API HTTP {0} · {1}ms / 静态资源 {2}ms)", gptTun.Code, gptTun.ElapsedMs, oaiCdn.ElapsedMs)
@@ -505,7 +507,7 @@ namespace ClashAgDoctor
                 : Task.FromResult(new HttpProbeResult { Code = 404 });
             await Task.WhenAll(ccTask, ytTask, sbTask, gptTask, oaiCdnTask).ConfigureAwait(false);
 
-            if (!IsCloudCodeHealthy(ccTask.Result.Code, ccTask.Result.Body)) return null;
+            if (!IsCloudCodeReachable(ccTask.Result.Code, ccTask.Result.Body)) return null;
             if (requireOpenAi)
             {
                 if (!IsOpenAiHealthy(gptTask.Result.Code, gptTask.Result.Body)) return null;
@@ -654,6 +656,7 @@ namespace ClashAgDoctor
                 bool currentAlreadyUsableAg = pre != null && pre.AntigravityOk &&
                                               !string.IsNullOrEmpty(oldNode) &&
                                               (!enforceJp || IsJpNode(oldNode)) &&
+                                              !( !string.IsNullOrEmpty(pre.GoogleCountry) && BlockedRegions.Contains(pre.GoogleCountry) ) &&
                                               !( !string.IsNullOrEmpty(pre.IpsbCountry) && BlockedRegions.Contains(pre.IpsbCountry) );
 
                 if (candidates.Count > 0)
@@ -708,7 +711,7 @@ namespace ClashAgDoctor
             }
             else
             {
-                res.Actions.Add("确认当前主节点「" + oldNode + "」健康可用，保持原节点不变");
+                res.Actions.Add("当前主节点「" + oldNode + "」的接口探测通过，继续使用该节点");
             }
 
             if (!preserveActiveAg)
